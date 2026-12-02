@@ -26,21 +26,43 @@ jobs:
         with:
           gradle-version: 9.3.1
 
-      - name: Create debug keystore
+      - name: Build debug APK
         run: |
-          keytool -genkeypair -v -keystore debug.keystore \
+          set +e
+          # Find the folder that holds settings.gradle.kts (works even if the project is in a sub folder)
+          found=$(find . -maxdepth 3 -name settings.gradle.kts | head -1)
+          if [ -z "$found" ]; then
+            files=$(ls -A | tr '\n' ' ')
+            echo "::error title=Project not found::settings.gradle.kts is missing in the repo. Files in repo root: $files"
+            exit 1
+          fi
+          cd "$(dirname "$found")"
+          echo "Project folder: $(pwd)"
+          ls -A
+
+          # build.gradle.kts expects debug.keystore in the project root
+          keytool -genkeypair -keystore debug.keystore \
             -storepass android -keypass android -alias androiddebugkey \
             -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=Android Debug,O=Android,C=US"
+            -dname "CN=Android Debug,O=Android,C=US" > /dev/null 2>&1
           echo "---- SHA-1 for Firebase ----"
           keytool -list -v -keystore debug.keystore -alias androiddebugkey \
             -storepass android -keypass android | grep -E "SHA1|SHA256"
 
-      - name: Build debug APK
-        run: gradle assembleDebug --no-daemon --console=plain
+          gradle assembleDebug --no-daemon --console=plain > build.log 2>&1
+          code=$?
+          head -200 build.log
+          if [ $code -ne 0 ]; then
+            msg=$(grep -m1 -A14 -E "What went wrong" build.log | head -16 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+            if [ -z "$msg" ]; then
+              msg=$(head -12 build.log | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+            fi
+            echo "::error title=Gradle build failed::$msg"
+            exit $code
+          fi
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: GXD-Studio-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          path: "**/build/outputs/apk/debug/*.apk"
